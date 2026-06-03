@@ -1,0 +1,230 @@
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const width = canvas.width;
+const height = canvas.height;
+
+const groundY = height - 100;
+
+let gameState = {
+  width: width,
+  height: height,
+  groundY: groundY,
+  wizard1: { x: 120, y: groundY - 60, vx: 0, vy: 0, facing: 1, onGround: true },
+  wizard2: { x: width - 160, y: groundY - 60, vx: 0, vy: 0, facing: -1, onGround: true },
+  fireballs: [],
+  monsters: [],
+  score1: 0,
+  score2: 0,
+  gameOver: false,
+  roundReady: false,
+};
+
+const keys = {};
+let ws = null;
+
+function connectWebSocket() {
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const host = window.location.host;
+  ws = new WebSocket(`${protocol}//${host}`);
+
+  ws.onopen = () => {
+    console.log('Connected to server');
+  };
+
+  ws.onmessage = (event) => {
+    try {
+      const msg = JSON.parse(event.data);
+      if (msg.type === 'gameState') {
+        gameState = msg.data;
+      }
+    } catch (e) {
+      console.error('Error parsing message:', e);
+    }
+  };
+
+  ws.onerror = (error) => {
+    console.error('WebSocket error:', error);
+  };
+
+  ws.onclose = () => {
+    console.log('Disconnected from server');
+    setTimeout(connectWebSocket, 3000);
+  };
+}
+
+window.addEventListener('keydown', (event) => {
+  keys[event.code] = true;
+  if (event.code === 'Space') {
+    event.preventDefault();
+  }
+});
+
+window.addEventListener('keyup', (event) => {
+  keys[event.code] = false;
+});
+
+function sendInput() {
+  const inputs = {
+    1: {
+      left: keys.ArrowLeft || false,
+      right: keys.ArrowRight || false,
+      jump: keys.ArrowUp || false,
+      shoot: keys.Space ? true : false,
+    },
+    2: {
+      left: keys.KeyA || false,
+      right: keys.KeyD || false,
+      jump: keys.KeyW || false,
+      shoot: keys.KeyF ? true : false,
+    },
+  };
+
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'input', inputs }));
+  }
+
+  if (keys.KeyR && gameState.gameOver) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'restart' }));
+    }
+  }
+}
+
+function drawGround() {
+  ctx.fillStyle = '#2f6e46';
+  ctx.fillRect(0, groundY, width, height - groundY);
+  const grassHeight = 10;
+  ctx.fillStyle = '#57a05f';
+  ctx.fillRect(0, groundY, width, grassHeight);
+  for (let i = 0; i < width; i += 40) {
+    ctx.beginPath();
+    ctx.moveTo(i, groundY);
+    ctx.lineTo(i + 20, groundY - 18);
+    ctx.lineTo(i + 40, groundY);
+    ctx.fill();
+  }
+}
+
+function drawWizard(player) {
+  const x = player.x;
+  const y = player.y;
+  const color = player.id === 1 ? '#5a2d86' : '#2d86a4';
+
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y + 14, 40, 46);
+
+  ctx.fillStyle = '#f4d442';
+  ctx.beginPath();
+  ctx.arc(x + 20, y + 18, 16, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#2f213f';
+  ctx.beginPath();
+  ctx.moveTo(x + 2, y + 4);
+  ctx.lineTo(x + 38, y + 4);
+  ctx.lineTo(x + 20, y - 24);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillRect(x + 10, y - 4, 20, 12);
+
+  ctx.fillStyle = '#11121d';
+  ctx.beginPath();
+  ctx.arc(x + 14, y + 18, 3, 0, Math.PI * 2);
+  ctx.arc(x + 26, y + 18, 3, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = '#be946b';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(x + (player.facing === 1 ? 36 : 4), y + 22);
+  ctx.lineTo(x + (player.facing === 1 ? 56 : -16), y + 10);
+  ctx.stroke();
+}
+
+function drawFireballs() {
+  gameState.fireballs.forEach((fireball) => {
+    const gradient = ctx.createRadialGradient(fireball.x, fireball.y, 2, fireball.x, fireball.y, fireball.radius);
+    gradient.addColorStop(0, '#fff2ce');
+    gradient.addColorStop(0.3, '#ffb549');
+    gradient.addColorStop(1, '#ff3d00');
+    ctx.fillStyle = gradient;
+    ctx.beginPath();
+    ctx.arc(fireball.x, fireball.y, fireball.radius, 0, Math.PI * 2);
+    ctx.fill();
+  });
+}
+
+function drawMonsters() {
+  gameState.monsters.forEach((monster) => {
+    ctx.fillStyle = monster.color || '#bb3535';
+    ctx.fillRect(monster.x, monster.y, monster.width, monster.height);
+    ctx.fillStyle = '#2a0a0a';
+    ctx.fillRect(monster.x + 8, monster.y + 12, 8, 8);
+    ctx.fillRect(monster.x + 26, monster.y + 12, 8, 8);
+    ctx.strokeStyle = '#fa9b9b';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(monster.x + 12, monster.y + 32);
+    ctx.quadraticCurveTo(monster.x + 21, monster.y + 40, monster.x + 30, monster.y + 32);
+    ctx.stroke();
+  });
+}
+
+function drawScore() {
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+  ctx.fillRect(16, 16, 260, 80);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '18px Segoe UI';
+  ctx.fillText(`P1: ${gameState.score1}  P2: ${gameState.score2}`, 24, 42);
+  ctx.fillText('Connected to server', 24, 68);
+}
+
+function drawGameOver() {
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = '#f4f4f4';
+  ctx.font = '48px Segoe UI';
+  ctx.textAlign = 'center';
+  ctx.fillText('Game Over', width / 2, height / 2 - 20);
+  ctx.font = '20px Segoe UI';
+  ctx.fillText(`Final Score: ${gameState.score1 + gameState.score2}`, width / 2, height / 2 + 20);
+  ctx.fillText(`P1: ${gameState.score1}  P2: ${gameState.score2}`, width / 2, height / 2 + 48);
+  ctx.fillText('Press R to restart', width / 2, height / 2 + 76);
+  ctx.textAlign = 'left';
+}
+
+function drawIntermission() {
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '42px Segoe UI';
+  ctx.textAlign = 'center';
+  ctx.fillText('Round starts in 2.5s', width / 2, height / 2);
+  ctx.textAlign = 'left';
+}
+
+function drawScene() {
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = '#11121d';
+  ctx.fillRect(0, 0, width, height);
+  drawGround();
+  drawWizard(gameState.wizard1);
+  drawWizard(gameState.wizard2);
+  drawFireballs();
+  drawMonsters();
+  drawScore();
+  if (gameState.gameOver) {
+    drawGameOver();
+  } else if (!gameState.roundReady) {
+    drawIntermission();
+  }
+}
+
+function loop() {
+  sendInput();
+  drawScene();
+  requestAnimationFrame(loop);
+}
+
+connectWebSocket();
+loop();

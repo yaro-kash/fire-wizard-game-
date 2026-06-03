@@ -1,0 +1,392 @@
+const WebSocket = require('ws');
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+const server = http.createServer((req, res) => {
+  if (req.url === '/') {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(fs.readFileSync(path.join(__dirname, 'index.html')));
+  } else if (req.url === '/style.css') {
+    res.writeHead(200, { 'Content-Type': 'text/css' });
+    res.end(fs.readFileSync(path.join(__dirname, 'style.css')));
+  } else if (req.url === '/script.js') {
+    res.writeHead(200, { 'Content-Type': 'application/javascript' });
+    res.end(fs.readFileSync(path.join(__dirname, 'script-client.js')));
+  } else {
+    res.writeHead(404);
+    res.end('Not Found');
+  }
+});
+
+const wss = new WebSocket.Server({ server });
+
+const gameState = {
+  width: 960,
+  height: 540,
+  groundY: 440,
+  wizard1: {
+    id: 1,
+    x: 120,
+    y: 380,
+    vx: 0,
+    vy: 0,
+    facing: 1,
+    onGround: true,
+  },
+  wizard2: {
+    id: 2,
+    x: 800,
+    y: 380,
+    vx: 0,
+    vy: 0,
+    facing: -1,
+    onGround: true,
+  },
+  fireballs: [],
+  pendingShots: [], // buffered shots waiting to be processed/merged
+  monsters: [],
+  score1: 0,
+  score2: 0,
+  gameOver: false,
+  roundReady: false,
+  bossActive: false,
+};
+
+let clients = new Map();
+let nextClientId = 1;
+let gameLoopInterval;
+
+const GRAVITY = 0.8;
+const WIZARD_SPEED = 4.2;
+const JUMP_POWER = -15;
+const WIZARD_WIDTH = 40;
+const WIZARD_HEIGHT = 60;
+const MONSTER_SPAWN_INTERVAL = 2600;
+const BOSS_SPAWN_INTERVAL = 22000;
+const FIREBALL_LIFETIME = 140;
+
+// Merge settings: if 2+ players shoot within this many ms, combine into a mega fireball
+const MERGE_WINDOW = 180; // milliseconds
+const SHOOT_COOLDOWN = 250; // per-player debounce (ms)
+
+let nextMonsterSpawn = Date.now() + 2000;
+let nextBossSpawn = Date.now() + 22000;
+
+// track last shoot time per player to avoid continuous-fire from holding the button
+gameState.lastShootTimes = { 1: 0, 2: 0 };
+
+// Process buffered shots to create normal or merged fireballs
+function processPendingShots(now) {
+  if (!gameState.pendingShots || gameState.pendingShots.length === 0) return;
+
+  // sort by time
+  gameState.pendingShots.sort((a, b) => a.time - b.time);
+
+  while (gameState.pendingShots.length > 0) {
+    const first = gameState.pendingShots[0];
+    // only process shots that are older than the merge window
+    if (now - first.time < MERGE_WINDOW) break;
+
+    // gather shots within MERGE_WINDOW of first.time
+    const group = gameState.pendingShots.filter(s => Math.abs(s.time - first.time) <= MERGE_WINDOW);
+
+    // unique owners
+    const owners = Array.from(new Set(group.map(s => s.owner)));
+
+    if (owners.length >= 2) {
+      // create a mega fireball
+      const avgX = group.reduce((acc, s) => acc + s.x, 0) / group.length;
+      const avgY = group.reduce((acc, s) => acc + s.y, 0) / group.length;
+      const avgFacing = group.reduce((acc, s) => acc + s.facing, 0) / group.length;
+      const radius = 16 + (owners.length - 1) * 6;
+      const vx = 12 * Math.sign(avgFacing || 1);
+      gameState.fireballs.push({
+        id: Math.random(),
+        x: avgX,
+        y: avgY,
+        radius: radius,
+        vx: vx,
+        life: Math.floor(FIREBALL_LIFETIME * 1.8),
+        owner: 0, // mega
+        hitCooldown: 0,
+      });
+      // remove all shots belonging to the grouped owners
+      gameState.pendingShots = gameState.pendingShots.filter(s => !owners.includes(s.owner) || Math.abs(s.time - first.time) > MERGE_WINDOW);
+    } else {
+      // single shot -> create normal fireball
+      const s = first;
+      gameState.fireballs.push({
+        id: Math.random(),
+        x: s.x,
+        y: s.y,
+        radius: 10,
+        vx: 10 * s.facing,
+        life: FIREBALL_LIFETIME,
+        owner: s.owner,
+        hitCooldown: 0,
+      });
+      // remove this shot only
+      gameState.pendingShots.shift();
+    }
+  }
+}
+
+function broadcastGameState() {
+  const state = JSON.stringify({
+    type: 'gameState',
+    data: gameState,
+  });
+  
+  for (const [clientId, ws] of clients) {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(state);
+    }
+  }
+}
+
+function spawnMonster() {
+  const now = Date.now();
+  if (now > nextBossSpawn && !gameState.bossActive) {
+    gameState.monsters.push({
+      id: Math.random(),
+      type: 'boss',
+      x: gameState.width + 140,
+      y: gameState.groundY - 100,
+      baseY: gameState.groundY - 110,
+      width: 100,
+      height: 80,
+      vx: -1.2,
+      life: 6,
+      entered: false,
+      phase: Math.random() * Math.PI * 2,
+    });
+    gameState.bossActive = true;
+    nextBossSpawn = now + BOSS_SPAWN_INTERVAL * 2;
+    return;
+  }
+
+  const speed = 2.2 + Math.random() * 1.4;
+  gameState.monsters.push({
+    id: Math.random(),
+    type: 'ground',
+    x: gameState.width + 12,
+    y: gameState.groundY - 42,
+    baseY: gameState.groundY - 42,
+    width: 42,
+    height: 42,
+    vx: -speed,
+    life: 1,
+    entered: false,
+    phase: Math.random() * Math.PI * 2,
+  });
+}
+
+function updateGameState(inputs) {
+  const now = Date.now();
+  
+  // first process any pending shots (may create fireballs)
+  processPendingShots(now);
+  
+  // Update wizard 1
+  if (inputs[1]) {
+    if (inputs[1].left) {
+      gameState.wizard1.vx = -WIZARD_SPEED;
+      gameState.wizard1.facing = -1;
+    } else if (inputs[1].right) {
+      gameState.wizard1.vx = WIZARD_SPEED;
+      gameState.wizard1.facing = 1;
+    } else {
+      gameState.wizard1.vx = 0;
+    }
+
+    if (inputs[1].jump && gameState.wizard1.onGround) {
+      gameState.wizard1.vy = JUMP_POWER;
+      gameState.wizard1.onGround = false;
+    }
+
+    if (inputs[1].shoot) {
+      // buffer the shot (debounced)
+      if (now - gameState.lastShootTimes[1] > SHOOT_COOLDOWN) {
+        gameState.lastShootTimes[1] = now;
+        gameState.pendingShots.push({
+          owner: 1,
+          time: now,
+          x: gameState.wizard1.x + WIZARD_WIDTH / 2 + gameState.wizard1.facing * 24,
+          y: gameState.wizard1.y + 22,
+          facing: gameState.wizard1.facing,
+        });
+      }
+    }
+  }
+
+  // Update wizard 2
+  if (inputs[2]) {
+    if (inputs[2].left) {
+      gameState.wizard2.vx = -WIZARD_SPEED;
+      gameState.wizard2.facing = -1;
+    } else if (inputs[2].right) {
+      gameState.wizard2.vx = WIZARD_SPEED;
+      gameState.wizard2.facing = 1;
+    } else {
+      gameState.wizard2.vx = 0;
+    }
+
+    if (inputs[2].jump && gameState.wizard2.onGround) {
+      gameState.wizard2.vy = JUMP_POWER;
+      gameState.wizard2.onGround = false;
+    }
+
+    if (inputs[2].shoot) {
+      // buffer the shot (debounced)
+      if (now - gameState.lastShootTimes[2] > SHOOT_COOLDOWN) {
+        gameState.lastShootTimes[2] = now;
+        gameState.pendingShots.push({
+          owner: 2,
+          time: now,
+          x: gameState.wizard2.x + WIZARD_WIDTH / 2 + gameState.wizard2.facing * 24,
+          y: gameState.wizard2.y + 22,
+          facing: gameState.wizard2.facing,
+        });
+      }
+    }
+  }
+
+  // Physics
+  gameState.wizard1.x += gameState.wizard1.vx;
+  gameState.wizard1.y += gameState.wizard1.vy;
+  gameState.wizard1.vy += GRAVITY;
+
+  gameState.wizard2.x += gameState.wizard2.vx;
+  gameState.wizard2.y += gameState.wizard2.vy;
+  gameState.wizard2.vy += GRAVITY;
+
+  // Ground collision
+  if (gameState.wizard1.y + WIZARD_HEIGHT >= gameState.groundY) {
+    gameState.wizard1.y = gameState.groundY - WIZARD_HEIGHT;
+    gameState.wizard1.vy = 0;
+    gameState.wizard1.onGround = true;
+  }
+  if (gameState.wizard2.y + WIZARD_HEIGHT >= gameState.groundY) {
+    gameState.wizard2.y = gameState.groundY - WIZARD_HEIGHT;
+    gameState.wizard2.vy = 0;
+    gameState.wizard2.onGround = true;
+  }
+
+  // Boundary
+  if (gameState.wizard1.x < 20) gameState.wizard1.x = 20;
+  if (gameState.wizard1.x + WIZARD_WIDTH > gameState.width - 20) gameState.wizard1.x = gameState.width - 20 - WIZARD_WIDTH;
+  if (gameState.wizard2.x < 20) gameState.wizard2.x = 20;
+  if (gameState.wizard2.x + WIZARD_WIDTH > gameState.width - 20) gameState.wizard2.x = gameState.width - 20 - WIZARD_WIDTH;
+
+  // Update fireballs
+  gameState.fireballs = gameState.fireballs.filter(fb => {
+    fb.x += fb.vx;
+    fb.life -= 1;
+    if (fb.hitCooldown > 0) fb.hitCooldown -= 1;
+    return fb.life > 0 && fb.x > -20 && fb.x < gameState.width + 20;
+  });
+
+  // Spawn monsters
+  if (now > nextMonsterSpawn) {
+    nextMonsterSpawn = now + MONSTER_SPAWN_INTERVAL;
+    spawnMonster();
+  }
+
+  // Update monsters
+  gameState.monsters.forEach((monster, mIndex) => {
+    if (monster.type === 'boss') {
+      monster.y = monster.baseY + Math.sin(now / 450 + monster.phase) * 12;
+    }
+    monster.x += monster.vx;
+
+    if (!monster.entered && monster.x + monster.width >= 0 && monster.x <= gameState.width) {
+      monster.entered = true;
+    }
+
+    if (monster.entered) {
+      const leftTouch = monster.vx < 0 && monster.x <= 0;
+      const rightTouch = monster.vx > 0 && monster.x + monster.width >= gameState.width;
+      if (leftTouch || rightTouch) {
+        gameState.gameOver = true;
+      }
+    }
+
+    // Fireball collisions
+    gameState.fireballs.forEach((fb, fbIndex) => {
+      if (fb.hitCooldown > 0) return;
+      const dx = fb.x - (monster.x + monster.width / 2);
+      const dy = fb.y - (monster.y + monster.height / 2);
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist < fb.radius + Math.min(monster.width, monster.height) * 0.4) {
+        monster.life -= 1;
+        if (monster.life <= 0) {
+          if (monster.type === 'boss') {
+            if (fb.owner === 1) gameState.score1 += 10;
+            else gameState.score2 += 10;
+            gameState.bossActive = false;
+          } else {
+            if (fb.owner === 1) gameState.score1 += 1;
+            else gameState.score2 += 1;
+          }
+          gameState.monsters.splice(mIndex, 1);
+        }
+        fb.hitCooldown = 4;
+      }
+    });
+  });
+
+  // Remove off-screen monsters
+  gameState.monsters = gameState.monsters.filter(m => !(m.x + m.width < -20 || m.x > gameState.width + 20));
+}
+
+wss.on('connection', (ws) => {
+  const clientId = nextClientId++;
+  clients.set(clientId, ws);
+
+  console.log(`Client ${clientId} connected. Total clients: ${clients.size}`);
+
+  ws.on('message', (message) => {
+    try {
+      const msg = JSON.parse(message);
+      if (msg.type === 'input') {
+        updateGameState(msg.inputs);
+      } else if (msg.type === 'restart') {
+        gameState.gameOver = false;
+        gameState.roundReady = false;
+        gameState.score1 = 0;
+        gameState.score2 = 0;
+        gameState.fireballs = [];
+        gameState.monsters = [];
+        gameState.bossActive = false;
+        gameState.lastShootTime = 0;
+        gameState.pendingShots = [];
+        gameState.lastShootTimes = { 1: 0, 2: 0 };
+        nextBossSpawn = Date.now() + 22000;
+      }
+    } catch (e) {
+      console.error('Error processing message:', e);
+    }
+  });
+
+  ws.on('close', () => {
+    clients.delete(clientId);
+    console.log(`Client ${clientId} disconnected. Total clients: ${clients.size}`);
+  });
+});
+
+// Game loop
+setInterval(() => {
+  const now = Date.now();
+  if (!gameState.gameOver && !gameState.roundReady && now > 2500) {
+    gameState.roundReady = true;
+  }
+  // process any pending shots each frame so merges happen promptly
+  processPendingShots(now);
+  broadcastGameState();
+}, 1000 / 60); // 60 FPS
+
+const PORT = process.env.PORT || 8080;
+server.listen(PORT, () => {
+  console.log(`Wizard Fireball Server running on port ${PORT}`);
+});

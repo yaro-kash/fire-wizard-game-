@@ -1,0 +1,14 @@
+{
+  "name": "wizard-fireball-game-server",
+  "version": "1.0.0",
+  "description": "Online multiplayer wizard fireball game server",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.14.0",
+    "http": "^0.0.1-security"
+  }
+}

@@ -5,20 +5,29 @@ const height = canvas.height;
 
 const groundY = height - 100;
 
+const SKIN_PALETTES = [
+  { body: '#5a2d86', hat: '#f4d442', face: '#2f213f' },
+  { body: '#2d86a4', hat: '#f4d442', face: '#2f213f' },
+  { body: '#a42d2d', hat: '#f4d442', face: '#2f213f' },
+  { body: '#4c8c2b', hat: '#ffe871', face: '#2f213f' },
+];
+
 let gameState = {
   width: width,
   height: height,
   groundY: groundY,
-  wizard1: { x: 120, y: groundY - 60, vx: 0, vy: 0, facing: 1, onGround: true },
-  wizard2: { x: width - 160, y: groundY - 60, vx: 0, vy: 0, facing: -1, onGround: true },
+  wizard1: { x: 120, y: groundY - 60, vx: 0, vy: 0, facing: 1, onGround: true, skin: 0 },
+  wizard2: { x: width - 160, y: groundY - 60, vx: 0, vy: 0, facing: -1, onGround: true, skin: 1 },
   fireballs: [],
   monsters: [],
   score1: 0,
   score2: 0,
+  wave: 1,
   gameOver: false,
   roundReady: false,
 };
 
+const selectedSkins = { 1: 0, 2: 1 };
 const keys = {};
 let ws = null;
 
@@ -36,6 +45,8 @@ function connectWebSocket() {
       const msg = JSON.parse(event.data);
       if (msg.type === 'gameState') {
         gameState = msg.data;
+        selectedSkins[1] = gameState.wizard1?.skin ?? selectedSkins[1];
+        selectedSkins[2] = gameState.wizard2?.skin ?? selectedSkins[2];
       }
     } catch (e) {
       console.error('Error parsing message:', e);
@@ -57,6 +68,13 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'Space') {
     event.preventDefault();
   }
+
+  if (event.code === 'KeyZ') {
+    selectedSkins[1] = (selectedSkins[1] + 1) % SKIN_PALETTES.length;
+  }
+  if (event.code === 'KeyC') {
+    selectedSkins[2] = (selectedSkins[2] + 1) % SKIN_PALETTES.length;
+  }
 });
 
 window.addEventListener('keyup', (event) => {
@@ -76,6 +94,10 @@ function sendInput() {
       right: keys.KeyD || false,
       jump: keys.KeyW || false,
       shoot: keys.KeyF ? true : false,
+    },
+    skins: {
+      1: selectedSkins[1],
+      2: selectedSkins[2],
     },
   };
 
@@ -108,12 +130,12 @@ function drawGround() {
 function drawWizard(player) {
   const x = player.x;
   const y = player.y;
-  const color = player.id === 1 ? '#5a2d86' : '#2d86a4';
+  const skin = SKIN_PALETTES[player.skin || 0] || SKIN_PALETTES[0];
 
-  ctx.fillStyle = color;
+  ctx.fillStyle = skin.body;
   ctx.fillRect(x, y + 14, 40, 46);
 
-  ctx.fillStyle = '#f4d442';
+  ctx.fillStyle = skin.hat;
   ctx.beginPath();
   ctx.arc(x + 20, y + 18, 16, 0, Math.PI * 2);
   ctx.fill();
@@ -172,12 +194,11 @@ function drawMonsters() {
 
 function drawScore() {
   ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
-  ctx.fillRect(16, 16, 300, 96);
+  ctx.fillRect(16, 16, 260, 70);
   ctx.fillStyle = '#ffffff';
   ctx.font = '18px Segoe UI';
   ctx.fillText(`P1: ${gameState.score1}  P2: ${gameState.score2}`, 24, 42);
-  ctx.fillText(`Wave: ${gameState.wave || 1}`, 24, 68);
-  ctx.fillText('Connected to server', 24, 92);
+  ctx.fillText(`Wave: ${gameState.wave || 1}`, 24, 66);
 }
 
 function drawGameOver() {

@@ -33,6 +33,7 @@ const gameState = {
     vy: 0,
     facing: 1,
     onGround: true,
+    skin: 0,
   },
   wizard2: {
     id: 2,
@@ -42,6 +43,7 @@ const gameState = {
     vy: 0,
     facing: -1,
     onGround: true,
+    skin: 1,
   },
   fireballs: [],
   pendingShots: [], // buffered shots waiting to be processed/merged
@@ -82,7 +84,47 @@ let nextBossSpawn = Date.now() + 22000;
 // track last shoot time per player to avoid continuous-fire from holding the button
 gameState.lastShootTimes = { 1: 0, 2: 0 };
 
+let currentInputs = {
+  1: { left: false, right: false, jump: false, shoot: false },
+  2: { left: false, right: false, jump: false, shoot: false },
+};
+
+const SKIN_COUNT = 4;
+
 startWave();
+
+function clampSkinIndex(skin) {
+  if (typeof skin !== 'number' || isNaN(skin)) return 0;
+  return Math.max(0, Math.min(SKIN_COUNT - 1, Math.floor(skin)));
+}
+
+function processInputs(inputs) {
+  if (!inputs) return;
+  if (inputs[1]) {
+    currentInputs[1] = {
+      left: !!inputs[1].left,
+      right: !!inputs[1].right,
+      jump: !!inputs[1].jump,
+      shoot: !!inputs[1].shoot,
+    };
+  }
+  if (inputs[2]) {
+    currentInputs[2] = {
+      left: !!inputs[2].left,
+      right: !!inputs[2].right,
+      jump: !!inputs[2].jump,
+      shoot: !!inputs[2].shoot,
+    };
+  }
+  if (inputs.skins) {
+    if (typeof inputs.skins[1] === 'number') {
+      gameState.wizard1.skin = clampSkinIndex(inputs.skins[1]);
+    }
+    if (typeof inputs.skins[2] === 'number') {
+      gameState.wizard2.skin = clampSkinIndex(inputs.skins[2]);
+    }
+  }
+}
 
 // Process buffered shots to create normal or merged fireballs
 function processPendingShots(now) {
@@ -202,20 +244,16 @@ function spawnBoss() {
 }
 
 function startWave() {
-  gameState.waveMonstersRemaining = getWaveMonsterCount(gameState.wave);
+  gameState.waveMonstersRemaining = gameState.wave >= WAVE_BOSS_START ? 0 : getWaveMonsterCount(gameState.wave);
   gameState.bossActive = false;
   if (gameState.wave >= WAVE_BOSS_START) {
     spawnBoss();
   }
 }
 
-function updateGameState(inputs) {
-  const now = Date.now();
-  
-  // first process any pending shots (may create fireballs)
-  processPendingShots(now);
-  
-  // Update wizard 1
+function updateWizards(inputs, now) {
+  if (!inputs) return;
+
   if (inputs[1]) {
     if (inputs[1].left) {
       gameState.wizard1.vx = -WIZARD_SPEED;
@@ -233,7 +271,6 @@ function updateGameState(inputs) {
     }
 
     if (inputs[1].shoot) {
-      // buffer the shot (debounced)
       if (now - gameState.lastShootTimes[1] > SHOOT_COOLDOWN) {
         gameState.lastShootTimes[1] = now;
         gameState.pendingShots.push({
@@ -247,7 +284,6 @@ function updateGameState(inputs) {
     }
   }
 
-  // Update wizard 2
   if (inputs[2]) {
     if (inputs[2].left) {
       gameState.wizard2.vx = -WIZARD_SPEED;
@@ -265,7 +301,6 @@ function updateGameState(inputs) {
     }
 
     if (inputs[2].shoot) {
-      // buffer the shot (debounced)
       if (now - gameState.lastShootTimes[2] > SHOOT_COOLDOWN) {
         gameState.lastShootTimes[2] = now;
         gameState.pendingShots.push({
@@ -278,8 +313,16 @@ function updateGameState(inputs) {
       }
     }
   }
+}
 
-  // Physics
+function tickGameState(now) {
+  if (!gameState.roundReady || gameState.gameOver) {
+    return;
+  }
+
+  updateWizards(currentInputs, now);
+  processPendingShots(now);
+
   gameState.wizard1.x += gameState.wizard1.vx;
   gameState.wizard1.y += gameState.wizard1.vy;
   gameState.wizard1.vy += GRAVITY;
@@ -288,7 +331,6 @@ function updateGameState(inputs) {
   gameState.wizard2.y += gameState.wizard2.vy;
   gameState.wizard2.vy += GRAVITY;
 
-  // Ground collision
   if (gameState.wizard1.y + WIZARD_HEIGHT >= gameState.groundY) {
     gameState.wizard1.y = gameState.groundY - WIZARD_HEIGHT;
     gameState.wizard1.vy = 0;
@@ -300,13 +342,11 @@ function updateGameState(inputs) {
     gameState.wizard2.onGround = true;
   }
 
-  // Boundary
   if (gameState.wizard1.x < 20) gameState.wizard1.x = 20;
   if (gameState.wizard1.x + WIZARD_WIDTH > gameState.width - 20) gameState.wizard1.x = gameState.width - 20 - WIZARD_WIDTH;
   if (gameState.wizard2.x < 20) gameState.wizard2.x = 20;
   if (gameState.wizard2.x + WIZARD_WIDTH > gameState.width - 20) gameState.wizard2.x = gameState.width - 20 - WIZARD_WIDTH;
 
-  // Update fireballs
   gameState.fireballs = gameState.fireballs.filter(fb => {
     fb.x += fb.vx;
     fb.life -= 1;
@@ -314,21 +354,18 @@ function updateGameState(inputs) {
     return fb.life > 0 && fb.x > -20 && fb.x < gameState.width + 20;
   });
 
-  // Spawn wave monsters over time
   if (gameState.waveMonstersRemaining > 0 && now > nextMonsterSpawn) {
     nextMonsterSpawn = now + MONSTER_SPAWN_INTERVAL;
     spawnNormalMonster();
     gameState.waveMonstersRemaining -= 1;
   }
 
-  // Check wave completion and advance
   const activeNormalMonsters = gameState.monsters.filter(m => m.type === 'ground').length;
   if (gameState.waveMonstersRemaining === 0 && activeNormalMonsters === 0 && !gameState.bossActive) {
     gameState.wave += 1;
     startWave();
   }
 
-  // Update monsters
   gameState.monsters.forEach((monster, mIndex) => {
     if (monster.type === 'boss') {
       monster.y = monster.baseY + Math.sin(now / 450 + monster.phase) * 12;
@@ -347,8 +384,7 @@ function updateGameState(inputs) {
       }
     }
 
-    // Fireball collisions
-    gameState.fireballs.forEach((fb, fbIndex) => {
+    gameState.fireballs.forEach((fb) => {
       if (fb.hitCooldown > 0) return;
       const dx = fb.x - (monster.x + monster.width / 2);
       const dy = fb.y - (monster.y + monster.height / 2);
@@ -371,8 +407,11 @@ function updateGameState(inputs) {
     });
   });
 
-  // Remove off-screen monsters
   gameState.monsters = gameState.monsters.filter(m => !(m.x + m.width < -20 || m.x > gameState.width + 20));
+}
+
+function updateGameState(inputs) {
+  processInputs(inputs);
 }
 
 wss.on('connection', (ws) => {
@@ -417,8 +456,7 @@ setInterval(() => {
   if (!gameState.gameOver && !gameState.roundReady && now > 2500) {
     gameState.roundReady = true;
   }
-  // process any pending shots each frame so merges happen promptly
-  processPendingShots(now);
+  tickGameState(now);
   broadcastGameState();
 }, 1000 / 60); // 60 FPS
 

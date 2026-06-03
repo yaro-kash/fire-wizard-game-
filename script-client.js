@@ -165,14 +165,97 @@ function drawWizard(player) {
 
 function drawFireballs() {
   gameState.fireballs.forEach((fireball) => {
-    const gradient = ctx.createRadialGradient(fireball.x, fireball.y, 2, fireball.x, fireball.y, fireball.radius);
-    gradient.addColorStop(0, '#fff2ce');
-    gradient.addColorStop(0.3, '#ffb549');
-    gradient.addColorStop(1, '#ff3d00');
-    ctx.fillStyle = gradient;
-    ctx.beginPath();
-    ctx.arc(fireball.x, fireball.y, fireball.radius, 0, Math.PI * 2);
-    ctx.fill();
+    if (fireball.owner === 0) {
+      const auraRadius = fireball.radius * 1.7;
+      const auraGradient = ctx.createRadialGradient(fireball.x, fireball.y, fireball.radius * 0.3, fireball.x, fireball.y, auraRadius);
+      auraGradient.addColorStop(0, 'rgba(140, 234, 255, 0.45)');
+      auraGradient.addColorStop(0.4, 'rgba(81, 183, 255, 0.27)');
+      auraGradient.addColorStop(1, 'rgba(35, 82, 141, 0)');
+      ctx.fillStyle = auraGradient;
+      ctx.beginPath();
+      ctx.arc(fireball.x, fireball.y, auraRadius, 0, Math.PI * 2);
+      ctx.fill();
+
+      const coreGradient = ctx.createRadialGradient(fireball.x, fireball.y, 2, fireball.x, fireball.y, fireball.radius);
+      coreGradient.addColorStop(0, '#e8fbff');
+      coreGradient.addColorStop(0.25, '#99e8ff');
+      coreGradient.addColorStop(0.55, '#4eb8ff');
+      coreGradient.addColorStop(0.9, '#1a72c4');
+      coreGradient.addColorStop(1, '#0b3f6a');
+      ctx.fillStyle = coreGradient;
+      ctx.beginPath();
+      ctx.arc(fireball.x, fireball.y, fireball.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // ice shards
+      for (let i = 0; i < 6; i += 1) {
+        const angle = (Math.PI * 2 * i) / 6 + performance.now() * 0.001 * (i % 2 ? -1 : 1);
+        const distance = fireball.radius * (1.1 + Math.sin(performance.now() * 0.005 + i) * 0.08);
+        const shardLength = fireball.radius * 0.7;
+        const nx = fireball.x + Math.cos(angle) * distance;
+        const ny = fireball.y + Math.sin(angle) * distance;
+
+        ctx.strokeStyle = 'rgba(191, 234, 255, 0.9)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(nx, ny);
+        ctx.lineTo(nx + Math.cos(angle) * shardLength, ny + Math.sin(angle) * shardLength);
+        ctx.stroke();
+      }
+
+      // electric arcs
+      for (let i = 0; i < 4; i += 1) {
+        const startAngle = Math.random() * Math.PI * 2;
+        const length = fireball.radius * (1.2 + Math.random() * 0.5);
+        const sx = fireball.x + Math.cos(startAngle) * (fireball.radius * 0.8);
+        const sy = fireball.y + Math.sin(startAngle) * (fireball.radius * 0.8);
+        let px = sx;
+        let py = sy;
+
+        ctx.strokeStyle = 'rgba(238, 255, 255, 0.85)';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        for (let j = 0; j < 4; j += 1) {
+          const angle = startAngle + (Math.random() - 0.5) * 1.2;
+          const step = length / 4;
+          px += Math.cos(angle) * step;
+          py += Math.sin(angle) * step;
+          ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+
+      // floating rock chunks
+      for (let i = 0; i < 5; i += 1) {
+        const angle = (Math.PI * 2 * i) / 5 + performance.now() * 0.0008;
+        const rockRadius = fireball.radius * 0.18;
+        const rockDist = fireball.radius * 1.2;
+        const rx = fireball.x + Math.cos(angle) * rockDist;
+        const ry = fireball.y + Math.sin(angle) * rockDist;
+
+        ctx.fillStyle = '#6f6f70';
+        ctx.strokeStyle = '#313233';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(rx + rockRadius * 0.2, ry - rockRadius * 0.8);
+        ctx.lineTo(rx - rockRadius * 0.9, ry - rockRadius * 0.2);
+        ctx.lineTo(rx - rockRadius * 0.3, ry + rockRadius * 0.9);
+        ctx.lineTo(rx + rockRadius * 0.95, ry + rockRadius * 0.2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else {
+      const gradient = ctx.createRadialGradient(fireball.x, fireball.y, 2, fireball.x, fireball.y, fireball.radius);
+      gradient.addColorStop(0, '#fff2ce');
+      gradient.addColorStop(0.3, '#ffb549');
+      gradient.addColorStop(1, '#ff3d00');
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.arc(fireball.x, fireball.y, fireball.radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
   });
 }
 
@@ -194,11 +277,10 @@ function drawMonsters() {
 
 function drawScore() {
   ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
-  ctx.fillRect(16, 16, 260, 70);
+  ctx.fillRect(16, 16, 260, 42);
   ctx.fillStyle = '#ffffff';
   ctx.font = '18px Segoe UI';
   ctx.fillText(`P1: ${gameState.score1}  P2: ${gameState.score2}`, 24, 42);
-  ctx.fillText(`Wave: ${gameState.wave || 1}`, 24, 66);
 }
 
 function drawGameOver() {

@@ -48,9 +48,10 @@ const gameState = {
   monsters: [],
   score1: 0,
   score2: 0,
-  gameOver: false,
-  roundReady: false,
+  wave: 1,
+  waveMonstersRemaining: 0,
   bossActive: false,
+  roundReady: false,
 };
 
 let clients = new Map();
@@ -63,8 +64,13 @@ const JUMP_POWER = -15;
 const WIZARD_WIDTH = 40;
 const WIZARD_HEIGHT = 60;
 const MONSTER_SPAWN_INTERVAL = 2600;
-const BOSS_SPAWN_INTERVAL = 22000;
 const FIREBALL_LIFETIME = 140;
+const WAVE_BASE_MONSTERS = 4;
+const WAVE_MONSTER_INCREMENT = 1;
+const WAVE_BOSS_START = 10;
+const MIN_BOSS_SPEED = 0.8;
+const NORMAL_MONSTER_SPEED_BASE = 2.0;
+const NORMAL_MONSTER_SPEED_VARIANCE = 1.4;
 
 // Merge settings: if 2+ players shoot within this many ms, combine into a mega fireball
 const MERGE_WINDOW = 180; // milliseconds
@@ -75,6 +81,8 @@ let nextBossSpawn = Date.now() + 22000;
 
 // track last shoot time per player to avoid continuous-fire from holding the button
 gameState.lastShootTimes = { 1: 0, 2: 0 };
+
+startWave();
 
 // Process buffered shots to create normal or merged fireballs
 function processPendingShots(now) {
@@ -145,28 +153,20 @@ function broadcastGameState() {
   }
 }
 
-function spawnMonster() {
-  const now = Date.now();
-  if (now > nextBossSpawn && !gameState.bossActive) {
-    gameState.monsters.push({
-      id: Math.random(),
-      type: 'boss',
-      x: gameState.width + 140,
-      y: gameState.groundY - 100,
-      baseY: gameState.groundY - 110,
-      width: 100,
-      height: 80,
-      vx: -1.2,
-      life: 6,
-      entered: false,
-      phase: Math.random() * Math.PI * 2,
-    });
-    gameState.bossActive = true;
-    nextBossSpawn = now + BOSS_SPAWN_INTERVAL * 2;
-    return;
-  }
+function getWaveMonsterCount(wave) {
+  return WAVE_BASE_MONSTERS + wave * WAVE_MONSTER_INCREMENT;
+}
 
-  const speed = 2.2 + Math.random() * 1.4;
+function getBossLifeForWave(wave) {
+  return 2 + Math.floor((wave - WAVE_BOSS_START) / 2);
+}
+
+function getBossSpeedForWave(wave) {
+  return -Math.max(MIN_BOSS_SPEED, 1.1 - (wave - WAVE_BOSS_START) * 0.02);
+}
+
+function spawnNormalMonster() {
+  const speed = NORMAL_MONSTER_SPEED_BASE + Math.random() * NORMAL_MONSTER_SPEED_VARIANCE + gameState.wave * 0.05;
   gameState.monsters.push({
     id: Math.random(),
     type: 'ground',
@@ -180,6 +180,33 @@ function spawnMonster() {
     entered: false,
     phase: Math.random() * Math.PI * 2,
   });
+}
+
+function spawnBoss() {
+  const bossLife = getBossLifeForWave(gameState.wave);
+  const bossSpeed = getBossSpeedForWave(gameState.wave);
+  gameState.monsters.push({
+    id: Math.random(),
+    type: 'boss',
+    x: gameState.width + 140,
+    y: gameState.groundY - 100,
+    baseY: gameState.groundY - 110,
+    width: 100,
+    height: 80,
+    vx: bossSpeed,
+    life: bossLife,
+    entered: false,
+    phase: Math.random() * Math.PI * 2,
+  });
+  gameState.bossActive = true;
+}
+
+function startWave() {
+  gameState.waveMonstersRemaining = getWaveMonsterCount(gameState.wave);
+  gameState.bossActive = false;
+  if (gameState.wave >= WAVE_BOSS_START) {
+    spawnBoss();
+  }
 }
 
 function updateGameState(inputs) {
@@ -287,10 +314,18 @@ function updateGameState(inputs) {
     return fb.life > 0 && fb.x > -20 && fb.x < gameState.width + 20;
   });
 
-  // Spawn monsters
-  if (now > nextMonsterSpawn) {
+  // Spawn wave monsters over time
+  if (gameState.waveMonstersRemaining > 0 && now > nextMonsterSpawn) {
     nextMonsterSpawn = now + MONSTER_SPAWN_INTERVAL;
-    spawnMonster();
+    spawnNormalMonster();
+    gameState.waveMonstersRemaining -= 1;
+  }
+
+  // Check wave completion and advance
+  const activeNormalMonsters = gameState.monsters.filter(m => m.type === 'ground').length;
+  if (gameState.waveMonstersRemaining === 0 && activeNormalMonsters === 0 && !gameState.bossActive) {
+    gameState.wave += 1;
+    startWave();
   }
 
   // Update monsters
@@ -359,10 +394,11 @@ wss.on('connection', (ws) => {
         gameState.fireballs = [];
         gameState.monsters = [];
         gameState.bossActive = false;
-        gameState.lastShootTime = 0;
+        gameState.wave = 1;
+        gameState.waveMonstersRemaining = 0;
         gameState.pendingShots = [];
         gameState.lastShootTimes = { 1: 0, 2: 0 };
-        nextBossSpawn = Date.now() + 22000;
+        startWave();
       }
     } catch (e) {
       console.error('Error processing message:', e);

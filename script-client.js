@@ -172,11 +172,12 @@ function drawMonsters() {
 
 function drawScore() {
   ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
-  ctx.fillRect(16, 16, 260, 80);
+  ctx.fillRect(16, 16, 300, 96);
   ctx.fillStyle = '#ffffff';
   ctx.font = '18px Segoe UI';
   ctx.fillText(`P1: ${gameState.score1}  P2: ${gameState.score2}`, 24, 42);
-  ctx.fillText('Connected to server', 24, 68);
+  ctx.fillText(`Wave: ${gameState.wave || 1}`, 24, 68);
+  ctx.fillText('Connected to server', 24, 92);
 }
 
 function drawGameOver() {

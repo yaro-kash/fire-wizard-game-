@@ -20,6 +20,7 @@ body {
   justify-content: flex-start;
   align-items: flex-start;
   padding: 16px;
+  overflow: hidden;
 }
 .game-shell {
   position: relative;

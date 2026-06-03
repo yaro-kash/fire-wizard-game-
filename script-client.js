@@ -308,6 +308,7 @@ function drawIntermission() {
 }
 
 function drawScene() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = '#11121d';
   ctx.fillRect(0, 0, width, height);

@@ -166,59 +166,54 @@ function drawWizard(player) {
 function drawFireballs() {
   gameState.fireballs.forEach((fireball) => {
     if (fireball.owner === 0) {
-      const auraRadius = fireball.radius * 1.7;
-      const auraGradient = ctx.createRadialGradient(fireball.x, fireball.y, fireball.radius * 0.3, fireball.x, fireball.y, auraRadius);
-      auraGradient.addColorStop(0, 'rgba(140, 234, 255, 0.45)');
-      auraGradient.addColorStop(0.4, 'rgba(81, 183, 255, 0.27)');
-      auraGradient.addColorStop(1, 'rgba(35, 82, 141, 0)');
+      const auraRadius = fireball.radius * 2.1;
+      const auraGradient = ctx.createRadialGradient(fireball.x, fireball.y, fireball.radius * 0.4, fireball.x, fireball.y, auraRadius);
+      auraGradient.addColorStop(0, 'rgba(135, 214, 255, 0.55)');
+      auraGradient.addColorStop(0.3, 'rgba(86, 161, 255, 0.35)');
+      auraGradient.addColorStop(0.7, 'rgba(44, 92, 171, 0.1)');
+      auraGradient.addColorStop(1, 'rgba(19, 41, 107, 0)');
       ctx.fillStyle = auraGradient;
       ctx.beginPath();
       ctx.arc(fireball.x, fireball.y, auraRadius, 0, Math.PI * 2);
       ctx.fill();
 
-      const coreGradient = ctx.createRadialGradient(fireball.x, fireball.y, 2, fireball.x, fireball.y, fireball.radius);
+      const coreRadius = fireball.radius * 1.35;
+      const coreGradient = ctx.createRadialGradient(fireball.x, fireball.y, 2, fireball.x, fireball.y, coreRadius);
       coreGradient.addColorStop(0, '#e8fbff');
-      coreGradient.addColorStop(0.25, '#99e8ff');
-      coreGradient.addColorStop(0.55, '#4eb8ff');
-      coreGradient.addColorStop(0.9, '#1a72c4');
-      coreGradient.addColorStop(1, '#0b3f6a');
+      coreGradient.addColorStop(0.2, '#b8e8ff');
+      coreGradient.addColorStop(0.45, '#7fcaff');
+      coreGradient.addColorStop(0.75, '#3f7ccd');
+      coreGradient.addColorStop(1, '#122d61');
       ctx.fillStyle = coreGradient;
       ctx.beginPath();
-      ctx.arc(fireball.x, fireball.y, fireball.radius, 0, Math.PI * 2);
+      ctx.arc(fireball.x, fireball.y, coreRadius, 0, Math.PI * 2);
       ctx.fill();
 
-      // ice shards
-      for (let i = 0; i < 6; i += 1) {
-        const angle = (Math.PI * 2 * i) / 6 + performance.now() * 0.001 * (i % 2 ? -1 : 1);
-        const distance = fireball.radius * (1.1 + Math.sin(performance.now() * 0.005 + i) * 0.08);
-        const shardLength = fireball.radius * 0.7;
-        const nx = fireball.x + Math.cos(angle) * distance;
-        const ny = fireball.y + Math.sin(angle) * distance;
+      const glowOutline = ctx.createRadialGradient(fireball.x, fireball.y, coreRadius * 0.8, fireball.x, fireball.y, coreRadius * 1.1);
+      glowOutline.addColorStop(0, 'rgba(255,255,255,0.5)');
+      glowOutline.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.strokeStyle = glowOutline;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(fireball.x, fireball.y, coreRadius * 1.05, 0, Math.PI * 2);
+      ctx.stroke();
 
-        ctx.strokeStyle = 'rgba(191, 234, 255, 0.9)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(nx, ny);
-        ctx.lineTo(nx + Math.cos(angle) * shardLength, ny + Math.sin(angle) * shardLength);
-        ctx.stroke();
-      }
-
-      // electric arcs
-      for (let i = 0; i < 4; i += 1) {
-        const startAngle = Math.random() * Math.PI * 2;
-        const length = fireball.radius * (1.2 + Math.random() * 0.5);
-        const sx = fireball.x + Math.cos(startAngle) * (fireball.radius * 0.8);
-        const sy = fireball.y + Math.sin(startAngle) * (fireball.radius * 0.8);
+      const electricCount = 6;
+      for (let i = 0; i < electricCount; i += 1) {
+        const startAngle = (Math.PI * 2 * i) / electricCount + performance.now() * 0.0008 * (i % 2 ? -1 : 1);
+        const length = fireball.radius * (1.3 + Math.random() * 0.5);
+        const sx = fireball.x + Math.cos(startAngle) * (coreRadius * 0.8);
+        const sy = fireball.y + Math.sin(startAngle) * (coreRadius * 0.8);
         let px = sx;
         let py = sy;
 
-        ctx.strokeStyle = 'rgba(238, 255, 255, 0.85)';
-        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = 'rgba(213, 248, 255, 0.9)';
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
         ctx.moveTo(px, py);
-        for (let j = 0; j < 4; j += 1) {
-          const angle = startAngle + (Math.random() - 0.5) * 1.2;
-          const step = length / 4;
+        for (let j = 0; j < 5; j += 1) {
+          const angle = startAngle + (Math.random() - 0.5) * 1.4;
+          const step = length / 5;
           px += Math.cos(angle) * step;
           py += Math.sin(angle) * step;
           ctx.lineTo(px, py);
@@ -227,10 +222,10 @@ function drawFireballs() {
       }
 
       // floating rock chunks
-      for (let i = 0; i < 5; i += 1) {
-        const angle = (Math.PI * 2 * i) / 5 + performance.now() * 0.0008;
-        const rockRadius = fireball.radius * 0.18;
-        const rockDist = fireball.radius * 1.2;
+      for (let i = 0; i < 6; i += 1) {
+        const angle = (Math.PI * 2 * i) / 6 + performance.now() * 0.0006;
+        const rockRadius = fireball.radius * 0.2;
+        const rockDist = fireball.radius * 1.35;
         const rx = fireball.x + Math.cos(angle) * rockDist;
         const ry = fireball.y + Math.sin(angle) * rockDist;
 

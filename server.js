@@ -149,7 +149,7 @@ function processPendingShots(now) {
       const avgX = group.reduce((acc, s) => acc + s.x, 0) / group.length;
       const avgY = group.reduce((acc, s) => acc + s.y, 0) / group.length;
       const avgFacing = group.reduce((acc, s) => acc + s.facing, 0) / group.length;
-      const radius = 16 + (owners.length - 1) * 6;
+      const radius = 24 + (owners.length - 1) * 8;
       const vx = 12 * Math.sign(avgFacing || 1);
       gameState.fireballs.push({
         id: Math.random(),
@@ -157,7 +157,7 @@ function processPendingShots(now) {
         y: avgY,
         radius: radius,
         vx: vx,
-        life: Math.floor(FIREBALL_LIFETIME * 1.8),
+        life: Math.floor(FIREBALL_LIFETIME * 2.2),
         owner: 0, // mega
         hitCooldown: 0,
       });
@@ -390,11 +390,16 @@ function tickGameState(now) {
       const dy = fb.y - (monster.y + monster.height / 2);
       const dist = Math.sqrt(dx * dx + dy * dy);
       if (dist < fb.radius + Math.min(monster.width, monster.height) * 0.4) {
-        monster.life -= 1;
+        const damage = monster.type === 'boss' && fb.owner === 0 ? 2 : 1;
+        monster.life -= damage;
         if (monster.life <= 0) {
           if (monster.type === 'boss') {
             if (fb.owner === 1) gameState.score1 += 10;
-            else gameState.score2 += 10;
+            else if (fb.owner === 2) gameState.score2 += 10;
+            else if (fb.owner === 0) {
+              gameState.score1 += 10;
+              gameState.score2 += 10;
+            }
             gameState.bossActive = false;
           } else {
             if (fb.owner === 1) gameState.score1 += 1;
